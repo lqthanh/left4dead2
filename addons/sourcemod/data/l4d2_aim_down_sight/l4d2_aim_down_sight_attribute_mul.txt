@@ -7,39 +7,50 @@
 // MaxSpread            Spread cap
 "Weapon"
 {
+    "weapon_pistol"
+    {
+        "VerticalPunch"     "0.8"
+    }
+
+    "weapon_pistol_magnum"
+    {
+        "VerticalPunch"     "0.8"
+    }
+
 	"weapon_smg"
     {
-        "CycleTime"         "1.2"
-        "SpreadPerShot"     "0.4"
-        "MaxSpread"         "0.4"
+        "SpreadPerShot"     "0.1"
+        "MaxSpread"         "0.1"
+        "VerticalPunch"     "0.8"
     }
 
 	"weapon_smg_silenced"
     {
-        "CycleTime"         "1.2"
-        "SpreadPerShot"     "0.4"
-        "MaxSpread"         "0.4"
+        "SpreadPerShot"     "0.1"
+        "MaxSpread"         "0.1"
+        "VerticalPunch"     "0.8"
     }
 
 	"weapon_smg_mp5"
     {
-        "CycleTime"         "1.2"
-        "SpreadPerShot"     "0.4"
-        "MaxSpread"         "0.4"
+        "SpreadPerShot"     "0.1"
+        "MaxSpread"         "0.1"
+        "VerticalPunch"     "0.8"
     }
 
     "weapon_rifle"
     {
-        "CycleTime"         "1.2"
-        "SpreadPerShot"     "0.4"
-        "MaxSpread"         "0.4"
+        "SpreadPerShot"     "0.2"
+        "MaxSpread"         "0.2"
+        "VerticalPunch"     "0.8"
     }
 
 	"weapon_rifle_ak47"
     {
         "CycleTime"         "1.2"
-        "SpreadPerShot"     "0.4"
-        "MaxSpread"         "0.4"
+        "SpreadPerShot"     "0.01"
+        "MaxSpread"         "0.01"
+        "VerticalPunch"     "0.4"
     }
 
 	"weapon_rifle_desert"
@@ -47,13 +58,15 @@
         "CycleTime"         "0.11"
         "SpreadPerShot"     "0.4"
         "MaxSpread"         "0.4"
+        "VerticalPunch"     "0.8"
     }
 
     "weapon_rifle_m60"
     {
-        "CycleTime"         "1.2"
-        "SpreadPerShot"     "0.4"
-        "MaxSpread"         "0.4"
+        "CycleTime"         "1.4"
+        "SpreadPerShot"     "0.01"
+        "MaxSpread"         "0.01"
+        "VerticalPunch"     "0.4"
     }
 
 }

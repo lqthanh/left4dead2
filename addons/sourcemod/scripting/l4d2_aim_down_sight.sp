@@ -30,7 +30,7 @@ public Plugin myinfo =
 #define SCAR_WORLD_MODEL 		"models/w_models/weapons/w_desert_rifle.mdl"
 #define ATTRIBUTE_MUL_PATH		"data/l4d2_aim_down_sight/l4d2_aim_down_sight_attribute_mul.txt"
 
-#define WP_ATTR_COUNT			2	// = sizeof(WP_ATTRS)
+#define WP_ATTR_COUNT			3	// = sizeof(WP_ATTRS)
 
 // ACT_PRIMARY_VM_DRAW .. ACT_PRIMARY_VM_LOWERED_TO_IDLE (ads_1st). The ACT_SECONDARY_VM_*
 // block (ads_2nd) mirrors it 1:1, 11 ids higher (see data/left4dhooks.l4d2.cfg).
@@ -165,6 +165,7 @@ L4D2FloatWeaponAttributes
 {
 	 L4D2FWA_SpreadPerShot
 	,L4D2FWA_MaxSpread
+	,L4D2FWA_VerticalPunch
 };
 
 char
@@ -172,6 +173,7 @@ char
 {
 	 "SpreadPerShot"
 	,"MaxSpread"
+	,"VerticalPunch"
 };
 
 // Multipliers applied while ADS. 1.0 = untouched.
