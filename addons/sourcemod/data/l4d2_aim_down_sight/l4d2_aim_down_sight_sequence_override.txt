@@ -25,14 +25,6 @@
 		}
 	}
 
-	"weapon_autoshotgun"
-	{
-		"Animation"
-		{
-			"ACT_VM_FIDGET" "24"
-		}
-	}
-
 	"weapon_smg"
 	{
 		"Animation"
