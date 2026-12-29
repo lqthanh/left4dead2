@@ -301,6 +301,7 @@ public Plugin:myinfo=
 #include <left4dhooks>
 
 #undef REQUIRE_PLUGIN
+#include <weaponhandling>
 #tryinclude <l4d2_gifts>
 #define REQUIRE_PLUGIN
 
@@ -328,25 +329,6 @@ new g_iConfirm[MAXPLAYERS+1];	//check if perks are confirmed, to prevent mid-gam
 
 //timer perks handle
 new Handle:g_hTimerPerks = INVALID_HANDLE;
-
-//SLEIGHT OF HAND PERK
-//this keeps track of the default values for
-//reload speeds for the different shotgun types
-//NOTE: I got these values over testing earlier
-//and since it's a waste of processing time to
-//retrieve these values constantly, we just use
-//the pre-retrieved values
-//NOTE: updated for L4D2, pump and chrome have
-//identical values
-const Float:g_flSoHAutoS = 0.666666;
-const Float:g_flSoHAutoI = 0.4;
-const Float:g_flSoHAutoE = 0.675;
-const Float:g_flSoHSpasS = 0.5;
-const Float:g_flSoHSpasI = 0.375;
-const Float:g_flSoHSpasE = 0.699999;
-const Float:g_flSoHPumpS = 0.5;
-const Float:g_flSoHPumpI = 0.5;
-const Float:g_flSoHPumpE = 0.6;
 
 //PYROTECHNICIAN PERK
 //track how many grenades are carried for pyrotechnician perk
@@ -411,16 +393,7 @@ new g_iRevCountO		= -1;
 new g_iMeleeFatigueO	= -1;
 new g_iNextPAttO		= -1;
 new g_iActiveWO			= -1;
-new g_iShotStartDurO	= -1;
-new g_iShotInsertDurO	= -1;
-new g_iShotEndDurO		= -1;
-new g_iPlayRateO		= -1;
-new g_iShotRelStateO	= -1;
-new g_iNextAttO			= -1;
-new g_iTimeIdleO		= -1;
 new g_iLaggedMovementO	= -1;
-new g_iVMStartTimeO		= -1;
-new g_iViewModelO		= -1;
 new g_iIncapO			= -1;
 //new g_iClipO			= -1;
 
@@ -631,6 +604,9 @@ public APLRes AskPluginLoad2(Handle myself, bool late, char[] error, int err_max
 public void OnAllPluginsLoaded()
 {
 	g_bAvailable_l4d2_gifts = LibraryExists("l4d2_gifts");
+
+	if (!LibraryExists("WeaponHandling"))
+		LogError("WeaponHandling.smx is not loaded, Sleight of Hand will have no effect");
 }
 
 public void OnLibraryAdded(const char[] name)
@@ -668,8 +644,6 @@ public OnPluginStart()
 	// Stopping Power
 	HookEvent("player_hurt", Event_PlayerHurtPre, EventHookMode_Pre);
 	HookEvent("infected_hurt", Event_InfectedHurtPre, EventHookMode_Pre);
-	// Sleight of Hand
-	HookEvent("weapon_reload", Event_Reload);
 	// Pyrotechnician
 	HookEvent("weapon_fire", Event_WeaponFire);
 
@@ -730,16 +704,7 @@ public OnPluginStart()
 	g_iMeleeFatigueO	=	FindSendPropInfo("CTerrorPlayer","m_iShovePenalty");
 	g_iNextPAttO		=	FindSendPropInfo("CBaseCombatWeapon","m_flNextPrimaryAttack");
 	g_iActiveWO			=	FindSendPropInfo("CBaseCombatCharacter","m_hActiveWeapon");
-	g_iShotStartDurO	=	FindSendPropInfo("CBaseShotgun","m_reloadStartDuration");
-	g_iShotInsertDurO	=	FindSendPropInfo("CBaseShotgun","m_reloadInsertDuration");
-	g_iShotEndDurO		=	FindSendPropInfo("CBaseShotgun","m_reloadEndDuration");
-	g_iPlayRateO		=	FindSendPropInfo("CBaseCombatWeapon","m_flPlaybackRate");
-	g_iShotRelStateO	=	FindSendPropInfo("CBaseShotgun","m_reloadState");
-	g_iNextAttO			=	FindSendPropInfo("CTerrorPlayer","m_flNextAttack");
-	g_iTimeIdleO		=	FindSendPropInfo("CTerrorGun","m_flTimeWeaponIdle");
 	g_iLaggedMovementO	=	FindSendPropInfo("CTerrorPlayer","m_flLaggedMovementValue");
-	g_iVMStartTimeO		=	FindSendPropInfo("CTerrorViewModel","m_flLayerStartTime");
-	g_iViewModelO		=	FindSendPropInfo("CTerrorPlayer","m_hViewModel");
 	g_iIncapO			=	FindSendPropInfo("CTerrorPlayer","m_isIncapacitated");
 	//g_iClipO			=	FindSendPropInfo("CTerrorGun","m_iClip1");
 
@@ -1508,16 +1473,6 @@ public Event_InfectedHurtPre (Handle:event, const String:name[], bool:dontBroadc
 			SetEntProp(target,Prop_Data,"m_iHealth", hp - damage_add);
 		}
 	}
-}
-
-//on reload
-public Event_Reload (Handle:event, const String:name[], bool:dontBroadcast)
-{
-	new iCid=GetClientOfUserId(GetEventInt(event,"userid"));
-	if (iCid==0)
-		return;
-
-	SoH_OnReload(iCid);
 }
 
 //on weapon fire
@@ -2410,460 +2365,24 @@ Bot_Sur3_PickRandom ()
 // Sur1: Sleight of Hand
 //=================================
 
-//on the start of a reload
-SoH_OnReload (iCid)
+//WeaponHandling forward, called for every stage of a reload.
+//The engine multiplies the model's own reload durations by this,
+//so it works for any weapon skin, including shotguns that
+//reload a whole magazine at once.
+public void WH_OnReloadModifier(int client, int weapon, L4D2WeaponType weapontype, float &speedmodifier)
 {
-	//check if perk is disabled
-	if (g_iSoH_enable==0)
+	if (client < 1 || client > MaxClients || !IsClientInGame(client))
 		return;
 
-	new iSur1 = g_iSur1[iCid];
-	if (iSur1 == 2
-		&& g_iConfirm[iCid]==1
-		&& GetClientTeam(iCid)==2)
+	if (g_iSoH_enable == 1
+		&& g_iSur1[client] == 2
+		&& g_iConfirm[client] == 1
+		&& GetClientTeam(client) == 2)
 	{
-		//----DEBUG----
-		//PrintToChatAll("\x03SoH client \x01%i\x03; start of reload detected",iCid );
-
-		new iEntid = GetEntDataEnt2(iCid,g_iActiveWO);
-		if (IsValidEntity(iEntid)==false) return;
-
-		decl String:stClass[32];
-		GetEntityNetClass(iEntid,stClass,32);
-
-		new Float:flRate = g_flSoH_rate;
-
-		//----DEBUG----
-		//PrintToChatAll("\x03-class of gun: \x01%s",stClass );
-
-		//for non-shotguns
-		if (StrContains(stClass,"shotgun",false) == -1)
-		{
-			SoH_MagStart(iEntid,iCid, flRate);
-			return;
-		}
-
-		//shotguns are a bit trickier since the game
-		//tracks per shell inserted - and there's TWO
-		//different shotguns with different values =.=
-		else if (StrContains(stClass,"autoshotgun",false) != -1)
-		{
-			//crate a pack to send clientid and gunid through to the timer
-			new Handle:hPack = CreateDataPack();
-			WritePackCell(hPack, iCid);
-			WritePackCell(hPack, iEntid);
-			WritePackFloat(hPack, flRate);
-
-			CreateTimer(0.1,SoH_AutoshotgunStart,hPack);
-			return;
-		}
-
-		else if (StrContains(stClass,"shotgun_spas",false) != -1)
-		{
-			//crate a pack to send clientid and gunid through to the timer
-			new Handle:hPack = CreateDataPack();
-			WritePackCell(hPack, iCid);
-			WritePackCell(hPack, iEntid);
-			WritePackFloat(hPack, flRate);
-
-			CreateTimer(0.1,SoH_SpasShotgunStart,hPack);
-			return;
-		}
-
-		else if (StrContains(stClass,"pumpshotgun",false) != -1
-			|| StrContains(stClass,"shotgun_chrome",false) != -1)
-		{
-			//crate a pack to send clientid and gunid through to the timer
-			new Handle:hPack = CreateDataPack();
-			WritePackCell(hPack, iCid);
-			WritePackCell(hPack, iEntid);
-			WritePackFloat(hPack, flRate);
-
-			CreateTimer(0.1,SoH_PumpshotgunStart,hPack);
-			return;
-		}
+		//the cvar scales the reload time, the forward wants speed
+		speedmodifier /= g_flSoH_rate;
 	}
 }
-
-//called for mag loaders
-SoH_MagStart (iEntid, iCid, Float:flRate)
-{
-	//----DEBUG----
-	//PrintToChatAll("\x05-magazine loader detected,\x03 gametime \x01%f", GetGameTime());
-
-	new Float:flGameTime = GetGameTime();
-	new Float:flNextTime_ret = GetEntDataFloat(iEntid,g_iNextPAttO);
-
-	//----DEBUG----
-	/*PrintToChatAll("\x03- pre, gametime \x01%f\x03, retrieved nextattack\x01 %i %f\x03, retrieved time idle \x01%i %f",
-		flGameTime,
-		g_iNextAttO,
-		GetEntDataFloat(iCid,g_iNextAttO),
-		g_iTimeIdleO,
-		GetEntDataFloat(iEntid,g_iTimeIdleO)
-		);*/
-
-	//this is a calculation of when the next primary attack
-	//will be after applying sleight of hand values
-	//NOTE: at this point, only calculate the interval itself,
-	//without the actual game engine time factored in
-	new Float:flNextTime_calc = ( flNextTime_ret - flGameTime ) * flRate ;
-
-	//we change the playback rate of the gun
-	//just so the player can "see" the gun reloading faster
-	SetEntDataFloat(iEntid, g_iPlayRateO, 1.0/flRate, true);
-
-	//create a timer to reset the playrate after
-	//time equal to the modified attack interval
-	CreateTimer( flNextTime_calc, SoH_MagEnd, iEntid);
-
-	//experiment to remove double-playback bug
-	new Handle:hPack = CreateDataPack();
-	WritePackCell(hPack, iCid);
-	//this calculates the equivalent time for the reload to end
-	//if the survivor didn't have the SoH perk
-	new Float:flStartTime_calc = flGameTime - ( flNextTime_ret - flGameTime ) * ( 1 - flRate ) ;
-	WritePackFloat(hPack, flStartTime_calc);
-	//now we create the timer that will prevent the annoying double playback
-	if ( (flNextTime_calc - 0.4) > 0 )
-		CreateTimer( flNextTime_calc - 0.4 , SoH_MagEnd2, hPack);
-
-	//and finally we set the end reload time into the gun
-	//so the player can actually shoot with it at the end
-	flNextTime_calc += flGameTime;
-	SetEntDataFloat(iEntid, g_iTimeIdleO, flNextTime_calc, true);
-	SetEntDataFloat(iEntid, g_iNextPAttO, flNextTime_calc, true);
-	SetEntDataFloat(iCid, g_iNextAttO, flNextTime_calc, true);
-
-	//----DEBUG----
-	/*PrintToChatAll("\x03- post, calculated nextattack \x01%f\x03, gametime \x01%f\x03, retrieved nextattack\x01 %i %f\x03, retrieved time idle \x01%i %f",
-		flNextTime_calc,
-		flGameTime,
-		g_iNextAttO,
-		GetEntDataFloat(iCid,g_iNextAttO),
-		g_iTimeIdleO,
-		GetEntDataFloat(iEntid,g_iTimeIdleO)
-		);*/
-}
-
-//called for autoshotguns
-public Action:SoH_AutoshotgunStart (Handle:timer, Handle:hPack)
-{
-	KillTimer(timer);
-	if (IsServerProcessing()==false)
-		return Plugin_Stop;
-
-	ResetPack(hPack);
-	new iCid = ReadPackCell(hPack);
-	new iEntid = ReadPackCell(hPack);
-	new Float:flRate = ReadPackFloat(hPack);
-	CloseHandle(hPack);
-	hPack = CreateDataPack();
-	WritePackCell(hPack, iCid);
-	WritePackCell(hPack, iEntid);
-
-	if (iCid <= 0
-		|| iEntid <= 0
-		|| IsValidEntity(iCid)==false
-		|| IsValidEntity(iEntid)==false
-		|| IsClientInGame(iCid)==false)
-		return Plugin_Stop;
-
-	//----DEBUG----
-	/*PrintToChatAll("\x03-autoshotgun detected, iEntid \x01%i\x03, startO \x01%i\x03, insertO \x01%i\x03, endO \x01%i",
-		iEntid,
-		g_iShotStartDurO,
-		g_iShotInsertDurO,
-		g_iShotEndDurO
-		);
-	PrintToChatAll("\x03- pre mod, start \x01%f\x03, insert \x01%f\x03, end \x01%f",
-		g_flSoHAutoS,
-		g_flSoHAutoI,
-		g_flSoHAutoE
-		);*/
-				
-	//then we set the new times in the gun
-	SetEntDataFloat(iEntid,	g_iShotStartDurO,	g_flSoHAutoS*flRate,	true);
-	SetEntDataFloat(iEntid,	g_iShotInsertDurO,	g_flSoHAutoI*flRate,	true);
-	SetEntDataFloat(iEntid,	g_iShotEndDurO,		g_flSoHAutoE*flRate,	true);
-
-	//we change the playback rate of the gun
-	//just so the player can "see" the gun reloading faster
-	SetEntDataFloat(iEntid, g_iPlayRateO, 1.0/flRate, true);
-
-	//and then call a timer to periodically check whether the
-	//gun is still reloading or not to reset the animation
-	//but first check the reload state; if it's 2, then it
-	//needs a pump/cock before it can shoot again, and thus
-	//needs more time
-		CreateTimer(0.3,SoH_ShotgunEnd,hPack,TIMER_REPEAT);
-
-	//----DEBUG----
-	/*PrintToChatAll("\x03- after mod, start \x01%f\x03, insert \x01%f\x03, end \x01%f",
-		g_flSoHAutoS,
-		g_flSoHAutoI,
-		g_flSoHAutoE
-		);*/
-
-	return Plugin_Stop;
-}
-
-public Action:SoH_SpasShotgunStart (Handle:timer, Handle:hPack)
-{
-	KillTimer(timer);
-	if (IsServerProcessing()==false)
-		return Plugin_Stop;
-
-	ResetPack(hPack);
-	new iCid = ReadPackCell(hPack);
-	new iEntid = ReadPackCell(hPack);
-	new Float:flRate = ReadPackFloat(hPack);
-	CloseHandle(hPack);
-	hPack = CreateDataPack();
-	WritePackCell(hPack, iCid);
-	WritePackCell(hPack, iEntid);
-
-	if (iCid <= 0
-		|| iEntid <= 0
-		|| IsValidEntity(iCid)==false
-		|| IsValidEntity(iEntid)==false
-		|| IsClientInGame(iCid)==false)
-		return Plugin_Stop;
-
-	//----DEBUG----
-	/*PrintToChatAll("\x03-autoshotgun detected, iEntid \x01%i\x03, startO \x01%i\x03, insertO \x01%i\x03, endO \x01%i",
-		iEntid,
-		g_iShotStartDurO,
-		g_iShotInsertDurO,
-		g_iShotEndDurO
-		);
-	PrintToChatAll("\x03- pre mod, start \x01%f\x03, insert \x01%f\x03, end \x01%f",
-		g_flSoHSpasS,
-		g_flSoHSpasI,
-		g_flSoHSpasE
-		);*/
-				
-	//then we set the new times in the gun
-	SetEntDataFloat(iEntid,	g_iShotStartDurO,	g_flSoHSpasS*flRate,	true);
-	SetEntDataFloat(iEntid,	g_iShotInsertDurO,	g_flSoHSpasI*flRate,	true);
-	SetEntDataFloat(iEntid,	g_iShotEndDurO,		g_flSoHSpasE*flRate,	true);
-
-	//we change the playback rate of the gun
-	//just so the player can "see" the gun reloading faster
-	SetEntDataFloat(iEntid, g_iPlayRateO, 1.0/flRate, true);
-
-	//and then call a timer to periodically check whether the
-	//gun is still reloading or not to reset the animation
-	//but first check the reload state; if it's 2, then it
-	//needs a pump/cock before it can shoot again, and thus
-	//needs more time
-	CreateTimer(0.3,SoH_ShotgunEnd,hPack,TIMER_REPEAT);
-
-	//----DEBUG----
-	/*PrintToChatAll("\x03- after mod, start \x01%f\x03, insert \x01%f\x03, end \x01%f",
-		g_flSoHSpasS,
-		g_flSoHSpasI,
-		g_flSoHSpasE
-		);*/
-
-	return Plugin_Stop;
-}
-
-//called for pump shotguns
-public Action:SoH_PumpshotgunStart (Handle:timer, Handle:hPack)
-{
-	KillTimer(timer);
-	if (IsServerProcessing()==false)
-		return Plugin_Stop;
-
-	ResetPack(hPack);
-	new iCid = ReadPackCell(hPack);
-	new iEntid = ReadPackCell(hPack);
-	new Float:flRate = ReadPackFloat(hPack);
-	CloseHandle(hPack);
-	hPack = CreateDataPack();
-	WritePackCell(hPack, iCid);
-	WritePackCell(hPack, iEntid);
-
-	if (iCid <= 0
-		|| iEntid <= 0
-		|| IsValidEntity(iCid)==false
-		|| IsValidEntity(iEntid)==false
-		|| IsClientInGame(iCid)==false)
-		return Plugin_Stop;
-
-	//----DEBUG----
-	/*PrintToChatAll("\x03-pumpshotgun detected, iEntid \x01%i\x03, startO \x01%i\x03, insertO \x01%i\x03, endO \x01%i",
-		iEntid,
-		g_iShotStartDurO,
-		g_iShotInsertDurO,
-		g_iShotEndDurO
-		);
-	PrintToChatAll("\x03- pre mod, start \x01%f\x03, insert \x01%f\x03, end \x01%f",
-		g_flSoHPumpS,
-		g_flSoHPumpI,
-		g_flSoHPumpE
-		);*/
-
-	//then we set the new times in the gun
-	SetEntDataFloat(iEntid,	g_iShotStartDurO,	g_flSoHPumpS*flRate,	true);
-	SetEntDataFloat(iEntid,	g_iShotInsertDurO,	g_flSoHPumpI*flRate,	true);
-	SetEntDataFloat(iEntid,	g_iShotEndDurO,		g_flSoHPumpE*flRate,	true);
-
-	//we change the playback rate of the gun
-	//just so the player can "see" the gun reloading faster
-	SetEntDataFloat(iEntid, g_iPlayRateO, 1.0/flRate, true);
-
-	//and then call a timer to periodically check whether the
-	//gun is still reloading or not to reset the animation
-		CreateTimer(0.3,SoH_ShotgunEnd,hPack,TIMER_REPEAT);
-
-	//----DEBUG----
-	/*PrintToChatAll("\x03- after mod, start \x01%f\x03, insert \x01%f\x03, end \x01%f",
-		g_flSoHPumpS,
-		g_flSoHPumpI,
-		g_flSoHPumpE
-		);*/
-
-	return Plugin_Stop;
-}
-
-//this resets the playback rate on non-shotguns
-public Action:SoH_MagEnd (Handle:timer, any:iEntid)
-{
-	KillTimer(timer);
-	if (IsServerProcessing()==false)
-		return Plugin_Stop;
-
-	//----DEBUG----
-	//PrintToChatAll("\x03SoH reset playback, magazine loader");
-
-	if (iEntid <= 0
-		|| IsValidEntity(iEntid)==false)
-		return Plugin_Stop;
-
-	SetEntDataFloat(iEntid, g_iPlayRateO, 1.0, true);
-
-	return Plugin_Stop;
-}
-
-public Action:SoH_MagEnd2 (Handle:timer, Handle:hPack)
-{
-	KillTimer(timer);
-	if (IsServerProcessing()==false)
-	{
-		CloseHandle(hPack);
-		return Plugin_Stop;
-	}
-
-	//----DEBUG----
-	//PrintToChatAll("\x03SoH reset playback, magazine loader");
-
-	ResetPack(hPack);
-	new iCid = ReadPackCell(hPack);
-	new Float:flStartTime_calc = ReadPackFloat(hPack);
-	CloseHandle(hPack);
-
-	if (iCid <= 0
-		|| IsValidEntity(iCid)==false
-		|| IsClientInGame(iCid)==false)
-		return Plugin_Stop;
-
-	//experimental, remove annoying double-playback
-	new iVMid = GetEntDataEnt2(iCid,g_iViewModelO);
-	SetEntDataFloat(iVMid, g_iVMStartTimeO, flStartTime_calc, true);
-
-	//----DEBUG----
-	//PrintToChatAll("\x03- end SoH mag loader, icid \x01%i\x03 starttime \x01%f\x03 gametime \x01%f", iCid, flStartTime_calc, GetGameTime());
-
-	return Plugin_Stop;
-}
-
-public Action:SoH_ShotgunEnd (Handle:timer, Handle:hPack)
-{
-	//----DEBUG----
-	//PrintToChatAll("\x03-autoshotgun tick");
-
-	ResetPack(hPack);
-	new iCid = ReadPackCell(hPack);
-	new iEntid = ReadPackCell(hPack);
-
-	if (IsServerProcessing()==false
-		|| iCid <= 0
-		|| iEntid <= 0
-		|| IsValidEntity(iCid)==false
-		|| IsValidEntity(iEntid)==false
-		|| IsClientInGame(iCid)==false)
-	{
-		KillTimer(timer);
-		return Plugin_Stop;
-	}
-
-	if (GetEntData(iEntid,g_iShotRelStateO)==0)
-	{
-		//----DEBUG----
-		//PrintToChatAll("\x03-shotgun end reload detected");
-
-		SetEntDataFloat(iEntid, g_iPlayRateO, 1.0, true);
-
-		//new iCid=GetEntPropEnt(iEntid,Prop_Data,"m_hOwner");
-		new Float:flTime=GetGameTime()+0.2;
-		SetEntDataFloat(iCid,	g_iNextAttO,	flTime,	true);
-		SetEntDataFloat(iEntid,	g_iTimeIdleO,	flTime,	true);
-		SetEntDataFloat(iEntid,	g_iNextPAttO,	flTime,	true);
-
-		KillTimer(timer);
-		CloseHandle(hPack);
-		return Plugin_Stop;
-	}
-
-	return Plugin_Continue;
-}
-
-//since cocking requires more time, this function does
-//exactly as the above, except it adds slightly more time
-public Action:SoH_ShotgunEndCock (Handle:timer, any:hPack)
-{
-	//----DEBUG----
-	//PrintToChatAll("\x03-autoshotgun tick");
-
-	ResetPack(hPack);
-	new iCid = ReadPackCell(hPack);
-	new iEntid = ReadPackCell(hPack);
-
-	if (IsServerProcessing()==false
-		|| iCid <= 0
-		|| iEntid <= 0
-		|| IsValidEntity(iCid)==false
-		|| IsValidEntity(iEntid)==false
-		|| IsClientInGame(iCid)==false)
-	{
-		KillTimer(timer);
-		return Plugin_Stop;
-	}
-
-	if (GetEntData(iEntid,g_iShotRelStateO)==0)
-	{
-		//----DEBUG----
-		//PrintToChatAll("\x03-shotgun end reload + cock detected");
-
-		SetEntDataFloat(iEntid, g_iPlayRateO, 1.0, true);
-
-		//new iCid=GetEntPropEnt(iEntid,Prop_Data,"m_hOwner");
-		new Float:flTime= GetGameTime() + 1.0;
-		SetEntDataFloat(iCid,	g_iNextAttO,	flTime,	true);
-		SetEntDataFloat(iEntid,	g_iTimeIdleO,	flTime,	true);
-		SetEntDataFloat(iEntid,	g_iNextPAttO,	flTime,	true);
-
-		KillTimer(timer);
-		CloseHandle(hPack);
-		return Plugin_Stop;
-	}
-
-	return Plugin_Continue;
-}
-
-
 
 //=============================
 // Sur1: Pyrotechnician
